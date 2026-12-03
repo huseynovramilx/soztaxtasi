@@ -24,7 +24,7 @@ import {
 import type { AzDictionary } from './dictionary';
 
 export type AiDifficulty = 'asan' | 'orta' | 'cetin';
-export type GameMode = 'vs_ai' | 'pass_and_play';
+export type GameMode = 'vs_ai' | 'pass_and_play' | 'online';
 
 export interface PlayerState {
   id: string;
@@ -232,7 +232,7 @@ export function createInitialGame(options: CreateGameOptions = {}): GameState {
  * Evaluate draft placements BEFORE pressing "Oyna" for instant visual feedback & live score pill.
  */
 export function previewDraftMove(
-  state: GameState,
+  state: Pick<GameState, 'board'>,
   drafts: readonly DraftPlacement[],
   dict: AzDictionary,
 ): DraftPreviewResult {

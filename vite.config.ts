@@ -24,6 +24,8 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,json}'],
+        ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^room$/],
+        navigateFallbackDenylist: [/^\/api\//],
       },
       manifest: {
         name: 'SözTaxtası — Azərbaycan Söz Oyunu',

@@ -262,8 +262,16 @@ button:disabled {
    Scoreboard Cards
    ========================================================================== */
 
-.scoreboard {
+.scoreboard-stack {
   grid-area: score;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.scoreboard {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 8px;
@@ -1102,6 +1110,229 @@ button:disabled {
 }
 
 /* ==========================================================================
+   Online Multiplayer — Presence, Room Strip, Lobby & Controls
+   ========================================================================== */
+
+.online-match-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.room-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--walnut-100);
+  border: 1px solid var(--walnut-200);
+  color: var(--walnut-800);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: background-color 0.14s ease;
+}
+
+.room-pill-btn:hover {
+  background: var(--walnut-200);
+}
+
+.conn-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 700;
+}
+
+.conn-status-pill--ok {
+  background: var(--valid-100);
+  color: var(--valid-500);
+}
+
+.conn-status-pill--warn {
+  background: var(--warn-100);
+  color: var(--warn-500);
+}
+
+.presence-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.presence-dot--online {
+  background: var(--valid-500);
+  box-shadow: 0 0 0 2px hsla(152, 62%, 35%, 0.2);
+}
+
+.presence-dot--offline {
+  background: var(--warn-500);
+}
+
+.btn-resign-subtle:hover:not(:disabled) {
+  border-color: hsla(4, 70%, 48%, 0.45);
+  color: var(--invalid-500);
+}
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--invalid-500);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: 0 2px 0 hsl(4, 72%, 34%);
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(0.93);
+  transform: translateY(-1px);
+}
+
+.mode-switcher {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.mode-switcher > button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 9px 8px;
+  font-size: 0.78rem;
+  justify-content: center;
+  text-align: center;
+}
+
+.online-setup-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.online-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--walnut-200);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.online-card__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 0.85rem;
+  color: var(--walnut-900);
+}
+
+.online-card__desc {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--walnut-600);
+  line-height: 1.45;
+}
+
+.join-code-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.join-code-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 800;
+  font-size: 0.96rem;
+}
+
+.online-error-box {
+  background: var(--invalid-100);
+  border: 1px solid var(--invalid-500);
+  color: var(--invalid-500);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 0.79rem;
+  font-weight: 600;
+}
+
+.online-hint-warn {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--warn-500);
+  font-weight: 600;
+}
+
+.online-lobby-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.room-code-banner {
+  font-family: var(--font-display);
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  text-align: center;
+  padding: 14px 10px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--tile-face-top), var(--tile-face-bottom));
+  border: 1.5px solid var(--tile-border);
+  box-shadow: 0 3px 0 var(--tile-bevel);
+  color: var(--tile-ink);
+  user-select: all;
+}
+
+.lobby-share-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.lobby-share-row > button {
+  flex: 1 1 136px;
+  justify-content: center;
+}
+
+.lobby-waiting-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px dashed var(--walnut-200);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--walnut-700);
+  text-align: center;
+}
+
+/* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
 
@@ -1116,6 +1347,7 @@ button:disabled {
     row-gap: 10px;
   }
 
+  .scoreboard-stack,
   .scoreboard,
   .history-panel {
     max-width: 636px;
@@ -1238,20 +1470,31 @@ button:disabled {
   }
 
   .action-bar {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 5px;
   }
 
   .btn-secondary {
     min-height: 40px;
-    padding: 8px 6px;
-    font-size: 0.76rem;
+    min-width: 0;
+    padding: 8px 5px;
+    font-size: 0.75rem;
   }
 
-  .btn-play {
+  .action-bar .btn-play {
     grid-column: 1 / -1;
     min-height: 44px;
     padding: 11px;
+  }
+
+  .modal-card {
+    padding: 16px 14px;
+  }
+
+  .mode-switcher > button {
+    flex: 1 1 92px;
+    padding: 8px 6px;
+    font-size: 0.74rem;
   }
 
   .letter-picker-grid {
@@ -1312,5 +1555,23 @@ button:disabled {
 
   #new-game-btn svg {
     display: none;
+  }
+
+  .action-bar .btn-secondary {
+    padding: 7px 3px;
+    font-size: 0.69rem;
+    gap: 3px;
+  }
+
+  .action-bar .btn-secondary svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+  }
+
+  .room-code-banner {
+    font-size: 1.5rem;
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
   }
 }

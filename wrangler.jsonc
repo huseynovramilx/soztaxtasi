@@ -1,0 +1,24 @@
+{
+  "name": "soztaxtasi-realtime",
+  "main": "server/src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./server/assets",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GAME_ROOM",
+        "class_name": "GameRoomDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["GameRoomDO"]
+    }
+  ]
+}

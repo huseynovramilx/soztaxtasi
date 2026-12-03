@@ -233,6 +233,55 @@ export class AzDictionary {
     });
   }
 
+  /**
+   * Serialize the compiled BFS Trie into a 4-byte-aligned binary snapshot (`SZTX` v1)
+   * so serverless isolates (Cloudflare Workers / Durable Objects) can hydrate 710k+ words
+   * with zero-copy typed array views in < 0.1 ms CPU.
+   */
+  toBinarySnapshot(): ArrayBuffer {
+    const nodeCount = this.childMask.length;
+    const totalBytes = 16 + nodeCount * 9;
+    const buffer = new ArrayBuffer(totalBytes);
+    const header = new DataView(buffer, 0, 16);
+    header.setUint32(0, 0x58545a53, true); // "SZTX"
+    header.setUint32(4, 1, true); // format version 1
+    header.setUint32(8, this.wordCount, true);
+    header.setUint32(12, nodeCount, true);
+
+    new Uint32Array(buffer, 16, nodeCount).set(this.childMask);
+    new Uint32Array(buffer, 16 + nodeCount * 4, nodeCount).set(this.firstChild);
+    new Uint8Array(buffer, 16 + nodeCount * 8, nodeCount).set(this.wordTier);
+    return buffer;
+  }
+
+  /**
+   * Hydrate an `AzDictionary` directly from a pre-compiled `SZTX` v1 binary `ArrayBuffer`
+   * using zero-copy `Uint32Array` / `Uint8Array` views.
+   */
+  static fromBinarySnapshot(buffer: ArrayBuffer): AzDictionary {
+    if (buffer.byteLength < 16) {
+      throw new Error('Lüğət ikili faylı natamamdır.');
+    }
+    const header = new DataView(buffer, 0, 16);
+    const magic = header.getUint32(0, true);
+    const version = header.getUint32(4, true);
+    const wordCount = header.getUint32(8, true);
+    const nodeCount = header.getUint32(12, true);
+
+    if (magic !== 0x58545a53 || version !== 1) {
+      throw new Error('Lüğət ikili faylının formatı uyğun deyil.');
+    }
+    const expectedBytes = 16 + nodeCount * 9;
+    if (buffer.byteLength !== expectedBytes) {
+      throw new Error('Lüğət ikili faylının ölçüsü zədələnib.');
+    }
+
+    const childMask = new Uint32Array(buffer, 16, nodeCount);
+    const firstChild = new Uint32Array(buffer, 16 + nodeCount * 4, nodeCount);
+    const wordTier = new Uint8Array(buffer, 16 + nodeCount * 8, nodeCount);
+    return new AzDictionary(childMask, firstChild, wordTier, wordCount);
+  }
+
   /** Transition from `node` via letter index `0..31`, returning `-1` if absent. */
   step(node: number, letterIdx: number): number {
     const mask = this.childMask[node];

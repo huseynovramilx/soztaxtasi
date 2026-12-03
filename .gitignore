@@ -27,3 +27,14 @@ data-pipeline/sources/
 *.njsproj
 *.sln
 *.sw?
+
+# Cloudflare Workers & generated binary Trie snapshot
+.wrangler/
+.dev.vars
+server/assets/
+
+# Playwright E2E artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

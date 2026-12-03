@@ -30,10 +30,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run unit & AI self-play tests
+      - name: Compile binary Trie snapshot & typecheck server
+        run: npm run build:server-trie && npm run typecheck:server
+
+      - name: Run unit, redaction & AI self-play tests
         run: npm test
 
       - name: Build static PWA bundle
+        env:
+          VITE_MULTIPLAYER_URL: ${{ vars.VITE_MULTIPLAYER_URL }}
         run: npm run build
 
       - name: Setup GitHub Pages
