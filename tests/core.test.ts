@@ -123,7 +123,8 @@ describe('Compiled Azerbaijani Lexicon, 2-Letter Inflections (BUG-01) & Root Res
       expect(exp?.posAz).toContain(pos);
     }
 
-    // Verify zero English " of " form-of glosses and zero unpunctuated mid-word cuts
+    // Verify zero English " of " form-of glosses, zero unpunctuated mid-word cuts,
+    // and R2-BUG-05 invariants (balanced parens, no // or .., no tautologies or bare Turkish/Bax stubs)
     for (const [lem, val] of Object.entries(rawMeta.lemmas)) {
       const pipe = val.indexOf('|');
       if (pipe >= 0) {
@@ -133,8 +134,23 @@ describe('Compiled Azerbaijani Lexicon, 2-Letter Inflections (BUG-01) & Root Res
           gloss.endsWith('.') || gloss.endsWith('…'),
           `Gloss for ${lem} lacks clean sentence/ellipsis termination: ${gloss}`,
         ).toBe(true);
+        expect(
+          gloss.split('(').length,
+          `Unbalanced parentheses in ${lem}: ${gloss}`,
+        ).toBe(gloss.split(')').length);
+        expect(gloss.includes('//'), `Unspaced // leaked in ${lem}: ${gloss}`).toBe(false);
+        expect(gloss.includes('..'), `Double-dot .. leaked in ${lem}: ${gloss}`).toBe(false);
+        expect(
+          azLower(gloss.replace(/[.…\s]+$/g, '')),
+          `Tautological gloss in ${lem}: ${gloss}`,
+        ).not.toBe(lem);
       }
     }
+
+    expect(rawMeta.lemmas['ac']).toContain('(tox ziddi).');
+    expect(rawMeta.lemmas['ağ']).toContain('(qara əksi).');
+    expect(rawMeta.lemmas['fevral']).toContain('İlin ikinci ayı.');
+    expect(rawMeta.lemmas['xüsusi']).not.toContain('Özel');
   });
 });
 

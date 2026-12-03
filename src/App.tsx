@@ -135,6 +135,11 @@ export function App() {
   const reqSeqRef = useRef(1);
   const recordedEndgameRef = useRef<string | null>(null);
   const lastInspectedCellRef = useRef<{ row: number; col: number; index: number } | null>(null);
+  const preferredDirectionRef = useRef<'H' | 'V'>('H');
+  const exchangeStashRef = useRef<{
+    drafts: DraftPlacement[];
+    cursor: CursorState | null;
+  } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -378,6 +383,7 @@ export function App() {
       nextDrafts: readonly DraftPlacement[],
     ) => {
       if (!gameState) return;
+      preferredDirectionRef.current = direction;
       const occupiedDrafts = new Set(nextDrafts.map((d) => `${d.row},${d.col}`));
       let nr = row + (direction === 'V' ? 1 : 0);
       let nc = col + (direction === 'H' ? 1 : 0);
@@ -436,7 +442,7 @@ export function App() {
       if (selectedRackTileId) {
         const tile = activePlayer.rack.find((t) => t.id === selectedRackTileId);
         if (tile && !usedDraftIds.has(tile.id)) {
-          const dir = cursor?.direction ?? 'H';
+          const dir = cursor?.direction ?? preferredDirectionRef.current;
           placeTileAt(tile, row, col, dir);
           return;
         }
@@ -444,10 +450,14 @@ export function App() {
 
       soundFX.playTileTap();
       setCursor((prev) => {
-        if (prev && prev.row === row && prev.col === col) {
-          return { row, col, direction: prev.direction === 'H' ? 'V' : 'H' };
-        }
-        return { row, col, direction: prev?.direction ?? 'H' };
+        const nextDir: 'H' | 'V' =
+          prev && prev.row === row && prev.col === col
+            ? prev.direction === 'H'
+              ? 'V'
+              : 'H'
+            : (prev?.direction ?? preferredDirectionRef.current);
+        preferredDirectionRef.current = nextDir;
+        return { row, col, direction: nextDir };
       });
     },
     [canHumanInteract, activePlayer, selectedRackTileId, usedDraftIds, cursor, placeTileAt],
@@ -476,7 +486,11 @@ export function App() {
   const handleRecallDraftAt = useCallback((row: number, col: number) => {
     soundFX.playTileTap();
     setDrafts((prev) => prev.filter((d) => !(d.row === row && d.col === col)));
-    setCursor((prev) => ({ row, col, direction: prev?.direction ?? 'H' }));
+    setCursor((prev) => ({
+      row,
+      col,
+      direction: prev?.direction ?? preferredDirectionRef.current,
+    }));
   }, []);
 
   const handleRecallAllDrafts = useCallback(() => {
@@ -485,7 +499,11 @@ export function App() {
     setDrafts([]);
     setSelectedRackTileId(null);
     if (gameState && isBoardEmpty(gameState.board)) {
-      setCursor({ row: CENTER_COORD, col: CENTER_COORD, direction: 'H' });
+      setCursor({
+        row: CENTER_COORD,
+        col: CENTER_COORD,
+        direction: preferredDirectionRef.current,
+      });
     }
   }, [drafts.length, gameState]);
 
@@ -543,6 +561,9 @@ export function App() {
     setDrafts([]);
     const res = applyAction(gameState, { type: 'PASS_TURN' }, dict);
     if (res.ok) {
+      if (isBoardEmpty(res.state.board)) {
+        setCursor({ row: CENTER_COORD, col: CENTER_COORD, direction: 'H' });
+      }
       soundFX.playTileTap();
       commitNextState(res.state);
     }
@@ -550,20 +571,35 @@ export function App() {
 
   const handleOpenExchangeModal = useCallback(() => {
     if (!canHumanInteract) return;
+    exchangeStashRef.current = { drafts, cursor };
     if (drafts.length > 0) {
       setDrafts([]);
     }
     setSelectedRackTileId(null);
     setShowExchangeModal(true);
-  }, [canHumanInteract, drafts.length]);
+  }, [canHumanInteract, drafts, cursor]);
+
+  const handleCancelExchangeModal = useCallback(() => {
+    setShowExchangeModal(false);
+    const stash = exchangeStashRef.current;
+    exchangeStashRef.current = null;
+    if (stash && stash.drafts.length > 0) {
+      setDrafts(stash.drafts);
+      setCursor(stash.cursor);
+    }
+  }, []);
 
   const handleConfirmExchange = useCallback(
     (tileIds: string[]) => {
       if (!dict || !gameState || !canHumanInteract) return;
+      exchangeStashRef.current = null;
       setShowExchangeModal(false);
       setDrafts([]);
       const res = applyAction(gameState, { type: 'EXCHANGE_TILES', tileIds }, dict);
       if (res.ok) {
+        if (isBoardEmpty(res.state.board)) {
+          setCursor({ row: CENTER_COORD, col: CENTER_COORD, direction: 'H' });
+        }
         soundFX.playTilePlace();
         commitNextState(res.state);
       } else if (res.errorAz) {
@@ -702,7 +738,10 @@ export function App() {
   }, [cursor]);
 
   const showEndgameModal = Boolean(
-    gameState && gameState.status === 'finished' && !gameState.endgameDismissed,
+    gameState &&
+      gameState.status === 'finished' &&
+      !gameState.endgameDismissed &&
+      !showNewGameModal,
   );
 
   // Desktop physical keyboard support (BUG-03 fixed: Enter always prevented when drafts > 0)
@@ -742,7 +781,7 @@ export function App() {
           setCursor((prev) => ({
             row: last.row,
             col: last.col,
-            direction: prev?.direction ?? 'H',
+            direction: prev?.direction ?? preferredDirectionRef.current,
           }));
           soundFX.playTileTap();
         }
@@ -829,6 +868,8 @@ export function App() {
         secondPlayerName: opts.secondPlayerName,
       });
       recordedEndgameRef.current = null;
+      exchangeStashRef.current = null;
+      preferredDirectionRef.current = 'H';
       setShowNewGameModal(false);
       setInspectedWord(null);
       setInspectedCellOptions([]);
@@ -938,7 +979,7 @@ export function App() {
           <div className="brand-tile" aria-hidden="true">
             Ə<span>1</span>
           </div>
-          <div>
+          <div className="brand-text">
             <h1 className="brand-title">SözTaxtası</h1>
             <div className="brand-subtitle">
               Azərbaycan Dilində Söz Oyunu · {dict.wordCount.toLocaleString('az-Latn-AZ')} söz forması
@@ -1022,8 +1063,13 @@ export function App() {
           <button
             id="open-bag-btn"
             className="bag-pill"
+            disabled={passCurtainOpen}
             onClick={() => setShowBagModal(true)}
-            title="Torbada qalan hərflərə bax"
+            title={
+              passCurtainOpen
+                ? 'Əvvəlcə növbə pərdəsini açın'
+                : 'Torbada qalan hərflərə bax'
+            }
           >
             <span className="bag-pill__count">{gameState.bag.length}</span>
             <span className="bag-pill__label">Torba</span>
@@ -1333,7 +1379,7 @@ export function App() {
           rack={activePlayer.rack}
           bagCount={gameState.bag.length}
           onConfirm={handleConfirmExchange}
-          onCancel={() => setShowExchangeModal(false)}
+          onCancel={handleCancelExchangeModal}
         />
       )}
 

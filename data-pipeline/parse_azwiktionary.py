@@ -15,76 +15,133 @@ _WIKILINK_PIPED_RE = re.compile(r"\[\[(?:[^|\]]+\|)?([^\]]+)\]\]")
 _TEMPLATE_RE = re.compile(r"\{\{[^{}]*\}\}")
 _QUOTES_RE = re.compile(r"'{2,}")
 _MULTISPACE_RE = re.compile(r"\s+")
+_MISSING_DOT_SPACE_RE = re.compile(r"\.([A-ZÇƏĞIİÖŞÜ])")
+_ABBREV_END_RE = re.compile(r"(?:\bvə\s+s|\bs|\bməs|\bə|\bb\.e|\bm\.ə|\bata|\byəni)\.$", re.IGNORECASE)
 
-# Detect foreign / broken markup leftovers so only clean Azerbaijani prose survives
 _LATIN_AZ_ALLOWED_RE = re.compile(
     r"^[0-9a-zA-ZçəğıiöşüÇƏĞIİÖŞÜ\s.,;:()\-–—«»\"'/+%°!?]+$"
 )
 
+_NON_AZ_SINGLE_STUBS = frozenset({"özel", "evet", "hayır", "kelime", "isim", "fiil"})
+
+
+def _balance_parentheses(text: str, was_truncated: bool) -> str:
+    """Guarantee balanced '(' and ')' with zero orphan or unclosed parens."""
+    # Remove any stray ')' that appear before a matching '('
+    out_chars: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            out_chars.append(ch)
+        elif ch == ")":
+            if depth > 0:
+                depth -= 1
+                out_chars.append(ch)
+        else:
+            out_chars.append(ch)
+    s = "".join(out_chars).strip()
+
+    if depth > 0:
+        if was_truncated:
+            # Drop trailing incomplete parenthetical cut off by length limit
+            last_open = s.rfind("(")
+            if last_open >= 12:
+                s = s[:last_open].rstrip(" ,;:-–—.")
+                return f"{s}."
+        s = s.rstrip(".… ")
+        s = f"{s}{')' * depth}."
+    return s
+
 
 def truncate_on_word_boundary(text: str, max_chars: int = 135) -> str:
-    """Truncate cleanly at a sentence, clause, or word boundary — never mid-word."""
+    """Truncate cleanly at a sentence, clause, or word boundary — never mid-word or mid-paren."""
     text = text.strip(" ,;:-–—")
     if len(text) <= max_chars:
-        return text
+        return _balance_parentheses(text, was_truncated=False)
 
-    # Prefer cutting at the first sentence end if reasonable
     sent_idx = text.find(". ")
-    if 18 <= sent_idx <= max_chars - 1:
-        return text[: sent_idx + 1]
+    if 6 <= sent_idx <= max_chars - 1 and not _ABBREV_END_RE.search(text[: sent_idx + 1]):
+        return _balance_parentheses(text[: sent_idx + 1], was_truncated=False)
 
     cut = text[:max_chars]
     last_space = cut.rfind(" ")
     if last_space > 25:
         cut = cut[:last_space]
     cut = cut.rstrip(" ,;:-–—(")
-    return f"{cut}…"
+    return _balance_parentheses(f"{cut}…", was_truncated=True)
+
+
+def _find_first_sentence_end(s: str) -> int:
+    """Find index of '.' ending the first concise definition sentence (ignoring abbreviations)."""
+    pos = 0
+    while True:
+        idx = s.find(". ", pos)
+        if idx < 0:
+            return -1
+        prefix = s[: idx + 1]
+        # Don't split inside open parentheses or right after common abbreviations
+        if idx >= 5 and prefix.count("(") == prefix.count(")") and not _ABBREV_END_RE.search(prefix):
+            return idx
+        pos = idx + 2
 
 
 def clean_wikitext_definition(raw_line: str, headword: str) -> str:
     s = _COMMENT_RE.sub(" ", raw_line)
     s = _REF_RE.sub(" ", s)
-    # Strip nested templates iteratively (labels like {{dan.}}, {{köhn.}}, etc.)
     for _ in range(4):
         next_s = _TEMPLATE_RE.sub(" ", s)
         if next_s == s:
             break
         s = next_s
-    # Remove file/image links before general wikilinks
     s = re.sub(r"\[\[(?:Şəkil|File|Image):[^\]]+\]\]", " ", s, flags=re.IGNORECASE)
     s = _WIKILINK_PIPED_RE.sub(r"\1", s)
     s = _HTML_TAG_RE.sub("", s)
     s = _QUOTES_RE.sub("", s)
     s = sanitize_text(s)
+    s = _MISSING_DOT_SPACE_RE.sub(r". \1", s)
+
+    # Split off secondary sub-senses marked by '//' (spaced or unspaced)
+    s = re.split(r"\s*//\s*", s)[0]
+    # Collapse '..' / '...' ellipses used inside literary examples
+    s = re.sub(r"\.{2,}", " ", s)
     s = _MULTISPACE_RE.sub(" ", s).strip()
 
-    # Cut off literary quotation / example tails (" – ...", " // ...")
-    for sep in (" – ", " — ", " // ", " _"):
+    # Cut off literary quotation / example tails (" – ...", " — ...", " _")
+    for sep in (" – ", " — ", " _"):
         idx = s.find(sep)
-        if idx >= 12:
+        if idx >= 8:
             s = s[:idx].strip()
 
-    # Keep first concise definition sentence when followed by usage examples
-    dot_idx = s.find(". ")
-    if 12 <= dot_idx:
+    dot_idx = _find_first_sentence_end(s)
+    if dot_idx >= 5:
         s = s[: dot_idx + 1].strip()
 
-    # Strip redundant leading headword ("Kitab, üzərinə..." -> "Üzərinə...")
     low_hw = az_lower(headword)
     if az_lower(s).startswith(f"{low_hw}, "):
         s = s[len(headword) + 2 :].strip()
     elif az_lower(s).startswith(f"{low_hw} — "):
         s = s[len(headword) + 3 :].strip()
+    elif az_lower(s).startswith(f"{low_hw} - "):
+        s = s[len(headword) + 3 :].strip()
 
-    s = s.strip(" -–—:;,.()")
+    # Strip leading/trailing punctuation WITHOUT stripping closing ')'
+    s = s.lstrip(" -–—:;,.()")
+    s = s.rstrip(" -–—:;,.(")
     if len(s) < 4:
         return ""
-    if "{" in s or "}" in s or "[" in s or "]" in s or "|" in s:
+    if "{" in s or "}" in s or "[" in s or "]" in s or "|" in s or "//" in s or ".." in s:
         return ""
     if not _LATIN_AZ_ALLOWED_RE.match(s):
         return ""
 
-    # Capitalize first character nicely using Azerbaijani casing
+    # Reject bare cross-reference stubs ("Bax ..."), tautologies ("Xalq."), and Turkish 1-word stubs
+    norm_core = az_lower(s.rstrip(".…!?) ")).strip()
+    if not norm_core or norm_core == low_hw:
+        return ""
+    if norm_core.startswith("bax ") or norm_core in _NON_AZ_SINGLE_STUBS:
+        return ""
+
     first = s[0]
     if first == "i":
         first_up = "İ"
@@ -135,7 +192,6 @@ def load_azwiktionary_glosses(bz2_path: Path) -> dict[str, str]:
             if raw_title in glosses:
                 continue
 
-            # Restrict to Azerbaijani language section if language headers exist
             m_az = az_header_re.search(raw_text)
             if m_az:
                 section = raw_text[m_az.end() :]
@@ -155,8 +211,8 @@ def load_azwiktionary_glosses(bz2_path: Path) -> dict[str, str]:
                     if defn:
                         glosses[raw_title] = defn
                         break
-                elif re.match(r"^[*:]\s*\[1\]\s*:?", stripped):
-                    body = re.sub(r"^[*:]\s*\[1\]\s*:?\s*", "", stripped)
+                elif re.match(r"^[*:]\s*\[\d+\]\s*:?", stripped):
+                    body = re.sub(r"^[*:]\s*\[\d+\]\s*:?\s*", "", stripped)
                     defn = clean_wikitext_definition(body, raw_title)
                     if defn:
                         glosses[raw_title] = defn

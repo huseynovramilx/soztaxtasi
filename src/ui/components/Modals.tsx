@@ -31,6 +31,13 @@ const ModalShell: React.FC<ModalShellProps> = ({
   children,
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const canCloseRef = useRef(canClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    canCloseRef.current = canClose;
+  }, [onClose, canClose]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -46,10 +53,10 @@ const ModalShell: React.FC<ModalShellProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (canClose && onClose) {
+        if (canCloseRef.current && onCloseRef.current) {
           e.preventDefault();
           e.stopPropagation();
-          onClose();
+          onCloseRef.current();
         }
         return;
       }
@@ -85,7 +92,7 @@ const ModalShell: React.FC<ModalShellProps> = ({
         previousFocus.focus();
       }
     };
-  }, [canClose, onClose]);
+  }, []);
 
   return (
     <div
@@ -106,7 +113,7 @@ const ModalShell: React.FC<ModalShellProps> = ({
             {title}
           </h2>
           {canClose && onClose && (
-            <button className="icon-btn" onClick={onClose} aria-label="Bağla">
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Bağla">
               <X size={16} />
             </button>
           )}
@@ -290,6 +297,16 @@ export const NewGameModal: React.FC<{
   const [p1Name, setP1Name] = useState('Oyunçu 1');
   const [p2Name, setP2Name] = useState('Oyunçu 2');
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onStart({
+      mode,
+      aiDifficulty: difficulty,
+      playerName: mode === 'pass_and_play' ? p1Name.trim() || 'Oyunçu 1' : undefined,
+      secondPlayerName: mode === 'pass_and_play' ? p2Name.trim() || 'Oyunçu 2' : undefined,
+    });
+  };
+
   return (
     <ModalShell
       titleId="new-game-modal-title"
@@ -297,105 +314,101 @@ export const NewGameModal: React.FC<{
       onClose={onCancel}
       canClose={canCancel}
     >
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-        <button
-          id="mode-vs-ai-btn"
-          className={`btn-secondary ${mode === 'vs_ai' ? 'icon-btn--primary' : ''}`}
-          style={{ flex: 1, padding: '10px' }}
-          onClick={() => setMode('vs_ai')}
-        >
-          Süni İntellektə Qarşı
-        </button>
-        <button
-          id="mode-pass-play-btn"
-          className={`btn-secondary ${mode === 'pass_and_play' ? 'icon-btn--primary' : ''}`}
-          style={{ flex: 1, padding: '10px' }}
-          onClick={() => setMode('pass_and_play')}
-        >
-          2 Oyunçu (Eyni cihaz)
-        </button>
-      </div>
-
-      {mode === 'vs_ai' ? (
-        <>
-          <p style={{ margin: '0 0 6px', fontSize: '0.82rem', fontWeight: 700 }}>
-            Çətinlik səviyyəsi
-          </p>
-          <div className="difficulty-grid">
-            <button
-              id="diff-asan-btn"
-              className={`diff-option ${difficulty === 'asan' ? 'diff-option--active' : ''}`}
-              onClick={() => setDifficulty('asan')}
-            >
-              <span className="diff-option__title">Asan</span>
-              <span className="diff-option__desc">Gündəlik sözlər, rahat temp</span>
-            </button>
-            <button
-              id="diff-orta-btn"
-              className={`diff-option ${difficulty === 'orta' ? 'diff-option--active' : ''}`}
-              onClick={() => setDifficulty('orta')}
-            >
-              <span className="diff-option__title">Orta</span>
-              <span className="diff-option__desc">Tarazlı rəqabət və rəf strategiyası</span>
-            </button>
-            <button
-              id="diff-cetin-btn"
-              className={`diff-option ${difficulty === 'cetin' ? 'diff-option--active' : ''}`}
-              onClick={() => setDifficulty('cetin')}
-            >
-              <span className="diff-option__title">Çətin</span>
-              <span className="diff-option__desc">Tam lüğət, müdafiə və maksimum xal</span>
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="player-inputs-grid">
-          <label className="input-field-label">
-            <span>1-ci oyunçunun adı</span>
-            <input
-              id="p1-name-input"
-              className="text-input"
-              type="text"
-              maxLength={20}
-              value={p1Name}
-              onChange={(e) => setP1Name(e.target.value)}
-            />
-          </label>
-          <label className="input-field-label">
-            <span>2-ci oyunçunun adı</span>
-            <input
-              id="p2-name-input"
-              className="text-input"
-              type="text"
-              maxLength={20}
-              value={p2Name}
-              onChange={(e) => setP2Name(e.target.value)}
-            />
-          </label>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-        {canCancel && (
-          <button className="btn-secondary" onClick={onCancel}>
-            Geri
+      <form onSubmit={handleSubmit}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+          <button
+            type="button"
+            id="mode-vs-ai-btn"
+            className={`btn-secondary ${mode === 'vs_ai' ? 'icon-btn--primary' : ''}`}
+            style={{ flex: 1, padding: '10px' }}
+            onClick={() => setMode('vs_ai')}
+          >
+            Süni İntellektə Qarşı
           </button>
+          <button
+            type="button"
+            id="mode-pass-play-btn"
+            className={`btn-secondary ${mode === 'pass_and_play' ? 'icon-btn--primary' : ''}`}
+            style={{ flex: 1, padding: '10px' }}
+            onClick={() => setMode('pass_and_play')}
+          >
+            2 Oyunçu (Eyni cihaz)
+          </button>
+        </div>
+
+        {mode === 'vs_ai' ? (
+          <>
+            <p style={{ margin: '0 0 6px', fontSize: '0.82rem', fontWeight: 700 }}>
+              Çətinlik səviyyəsi
+            </p>
+            <div className="difficulty-grid">
+              <button
+                type="button"
+                id="diff-asan-btn"
+                className={`diff-option ${difficulty === 'asan' ? 'diff-option--active' : ''}`}
+                onClick={() => setDifficulty('asan')}
+              >
+                <span className="diff-option__title">Asan</span>
+                <span className="diff-option__desc">Gündəlik sözlər, rahat temp</span>
+              </button>
+              <button
+                type="button"
+                id="diff-orta-btn"
+                className={`diff-option ${difficulty === 'orta' ? 'diff-option--active' : ''}`}
+                onClick={() => setDifficulty('orta')}
+              >
+                <span className="diff-option__title">Orta</span>
+                <span className="diff-option__desc">Tarazlı rəqabət və rəf strategiyası</span>
+              </button>
+              <button
+                type="button"
+                id="diff-cetin-btn"
+                className={`diff-option ${difficulty === 'cetin' ? 'diff-option--active' : ''}`}
+                onClick={() => setDifficulty('cetin')}
+              >
+                <span className="diff-option__title">Çətin</span>
+                <span className="diff-option__desc">Tam lüğət, müdafiə və maksimum xal</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="player-inputs-grid">
+            <label className="input-field-label">
+              <span>1-ci oyunçunun adı</span>
+              <input
+                id="p1-name-input"
+                className="text-input"
+                type="text"
+                maxLength={20}
+                value={p1Name}
+                onChange={(e) => setP1Name(e.target.value)}
+              />
+            </label>
+            <label className="input-field-label">
+              <span>2-ci oyunçunun adı</span>
+              <input
+                id="p2-name-input"
+                className="text-input"
+                type="text"
+                maxLength={20}
+                value={p2Name}
+                onChange={(e) => setP2Name(e.target.value)}
+              />
+            </label>
+          </div>
         )}
-        <button
-          id="start-new-game-confirm-btn"
-          className="btn-play"
-          onClick={() =>
-            onStart({
-              mode,
-              aiDifficulty: difficulty,
-              playerName: mode === 'pass_and_play' ? p1Name.trim() || 'Oyunçu 1' : undefined,
-              secondPlayerName: mode === 'pass_and_play' ? p2Name.trim() || 'Oyunçu 2' : undefined,
-            })
-          }
-        >
-          Oyuna Başla
-        </button>
-      </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          {canCancel && (
+            <button type="button" className="btn-secondary" onClick={onCancel}>
+              Geri
+            </button>
+          )}
+          <button type="submit" id="start-new-game-confirm-btn" className="btn-play">
+            Oyuna Başla
+          </button>
+        </div>
+      </form>
     </ModalShell>
   );
 };

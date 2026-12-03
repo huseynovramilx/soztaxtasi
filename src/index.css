@@ -136,6 +136,13 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.brand-text {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .brand-tile {
@@ -172,7 +179,9 @@ button:disabled {
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--walnut-900);
-  line-height: 1.1;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-subtitle {
@@ -1122,24 +1131,25 @@ button:disabled {
   }
 
   .topbar {
-    padding: 6px 9px;
+    padding: 6px 8px;
     gap: 6px;
     flex-wrap: nowrap;
   }
 
   .brand-group {
-    gap: 7px;
+    gap: 6px;
     min-width: 0;
+    overflow: hidden;
   }
 
   .brand-tile {
-    width: 30px;
-    height: 30px;
-    font-size: 1.05rem;
+    width: 28px;
+    height: 28px;
+    font-size: 0.98rem;
   }
 
   .brand-title {
-    font-size: 1.04rem;
+    font-size: clamp(0.86rem, 3.8vw, 0.98rem);
     white-space: nowrap;
   }
 
@@ -1148,15 +1158,16 @@ button:disabled {
   }
 
   .topbar-actions {
-    gap: 4px;
+    gap: 3px;
     flex-wrap: nowrap;
     flex-shrink: 0;
   }
 
   .icon-btn {
     min-height: 36px;
-    padding: 6px 8px;
-    font-size: 0.74rem;
+    padding: 6px 7px;
+    font-size: 0.72rem;
+    gap: 4px;
   }
 
   .icon-btn span.btn-text-desktop {
@@ -1250,5 +1261,56 @@ button:disabled {
   .difficulty-grid,
   .player-inputs-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 380px) {
+  .app-shell {
+    padding: 5px 6px 12px;
+  }
+
+  .topbar {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+
+  .brand-group {
+    gap: 5px;
+  }
+
+  .brand-tile {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 0.86rem;
+  }
+
+  .brand-tile span {
+    right: 2px;
+    bottom: 1px;
+    font-size: 0.48rem;
+  }
+
+  .brand-title {
+    font-size: 0.82rem;
+    letter-spacing: -0.02em;
+  }
+
+  .topbar-actions {
+    gap: 2px;
+  }
+
+  .icon-btn {
+    min-height: 34px;
+    padding: 5px;
+  }
+
+  #new-game-btn {
+    padding: 5px 7px;
+    font-size: 0.69rem;
+  }
+
+  #new-game-btn svg {
+    display: none;
   }
 }
