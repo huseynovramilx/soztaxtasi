@@ -273,12 +273,13 @@ export function getPlayerHints(
   limit: number = 3,
 ): GeneratedMove[] {
   const player = state.players[state.currentPlayerIndex];
-  // Prefer Tier 1+2 recognizable words for hints first, falling back to Tier 3
-  let moves = generateAllMoves(state.board, player.rack, dict, 2);
-  if (moves.length === 0) {
-    moves = generateAllMoves(state.board, player.rack, dict, 3);
-  }
-  moves.sort((a, b) => b.score - a.score);
+  const moves = generateAllMoves(state.board, player.rack, dict, 3);
+  moves.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const aTierRank = dict.isValidWord(a.word, 1) ? 0 : dict.isValidWord(a.word, 2) ? 1 : 2;
+    const bTierRank = dict.isValidWord(b.word, 1) ? 0 : dict.isValidWord(b.word, 2) ? 1 : 2;
+    return aTierRank - bTierRank;
+  });
 
   // Deduplicate by surface word so top 3 hints show distinct vocabulary ideas
   const picked: GeneratedMove[] = [];

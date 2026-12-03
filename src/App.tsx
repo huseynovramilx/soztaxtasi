@@ -38,6 +38,7 @@ import {
   applyAction,
   createInitialGame,
   previewDraftMove,
+  reorderPlayerRack,
   type AiDifficulty,
   type GameAction,
   type GameMode,
@@ -75,7 +76,26 @@ interface PendingBlankTarget {
   tile: RackTile;
   row: number;
   col: number;
-  advanceCursor: boolean;
+  advanceDirection: 'H' | 'V' | null;
+}
+
+interface InspectedCellOption {
+  axis: 'H' | 'V';
+  explanation: WordExplanation;
+}
+
+function localizeBootErrorAz(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (
+    /failed to fetch|networkerror|load failed|fetch/i.test(raw) ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false)
+  ) {
+    return 'İnternet bağlantısı yoxdur və lüğət hələ keşlənməyib. Zəhmət olmasa bağlantını yoxlayıb yenidən cəhd edin.';
+  }
+  if (/HTTP\s+\d+/i.test(raw) && raw.includes('Lüğət')) {
+    return raw;
+  }
+  return 'Lüğət yüklənərkən xəta baş verdi. Zəhmət olmasa səhifəni yeniləyin.';
 }
 
 export function App() {
@@ -85,7 +105,6 @@ export function App() {
 
   // Current turn local UI states
   const [drafts, setDrafts] = useState<DraftPlacement[]>([]);
-  const [rackOrderIds, setRackOrderIds] = useState<string[]>([]);
   const [selectedRackTileId, setSelectedRackTileId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<CursorState | null>({
     row: CENTER_COORD,
@@ -93,7 +112,6 @@ export function App() {
     direction: 'H',
   });
   const [pendingBlank, setPendingBlank] = useState<PendingBlankTarget | null>(null);
-  const [passCurtainOpen, setPassCurtainOpen] = useState(false);
 
   // Modals & UI panels
   const [showNewGameModal, setShowNewGameModal] = useState(false);
@@ -102,12 +120,12 @@ export function App() {
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showHintsModal, setShowHintsModal] = useState(false);
-  const [dismissedEndgameId, setDismissedEndgameId] = useState<string | null>(null);
 
   const [hints, setHints] = useState<GeneratedMove[]>([]);
   const [hintsLoading, setHintsLoading] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [inspectedWord, setInspectedWord] = useState<WordExplanation | null>(null);
+  const [inspectedCellOptions, setInspectedCellOptions] = useState<InspectedCellOption[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [stats, setStats] = useState<PlayerStats>(DEFAULT_STATS);
@@ -116,6 +134,7 @@ export function App() {
   const workerRef = useRef<Worker | null>(null);
   const reqSeqRef = useRef(1);
   const recordedEndgameRef = useRef<string | null>(null);
+  const lastInspectedCellRef = useRef<{ row: number; col: number; index: number } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -144,7 +163,6 @@ export function App() {
 
         const compiledDict = AzDictionary.fromLexiconJson(lexJson);
 
-        // Spawn AI Web Worker
         try {
           const worker = new Worker(new URL('./ai/ai.worker.ts', import.meta.url), {
             type: 'module',
@@ -165,18 +183,28 @@ export function App() {
         setStats(savedStats);
         setDict(compiledDict);
 
-        const initial =
+        let initial =
           savedGame ??
           createInitialGame({
             mode: 'vs_ai',
             aiDifficulty: savedPrefs.defaultDifficulty,
           });
+
+        // Ensure legacy saved pass_and_play games always protect active rack on reload
+        if (
+          savedGame &&
+          savedGame.mode === 'pass_and_play' &&
+          savedGame.status === 'playing' &&
+          savedGame.passCurtainOpen === undefined
+        ) {
+          initial = { ...savedGame, passCurtainOpen: true };
+        }
+
         setGameState(initial);
         if (!isBoardEmpty(initial.board)) {
           setCursor(null);
         }
 
-        // Load lemma gloss metadata asynchronously without blocking gameplay
         fetch('./dict/lemmas.json')
           .then((r) => (r.ok ? (r.json() as Promise<RawLemmaMetaJson>) : null))
           .then((meta) => {
@@ -187,7 +215,7 @@ export function App() {
           .catch(() => {});
       } catch (err) {
         if (!cancelled) {
-          setLoadingError(err instanceof Error ? err.message : String(err));
+          setLoadingError(localizeBootErrorAz(err));
         }
       }
     }
@@ -199,21 +227,22 @@ export function App() {
     };
   }, []);
 
-  // Keep rack order synchronized with active player's rack
   const activePlayer = gameState ? gameState.players[gameState.currentPlayerIndex] : null;
   const usedDraftIds = useMemo(() => new Set(drafts.map((d) => d.tile.id)), [drafts]);
 
+  const passCurtainOpen = Boolean(
+    gameState &&
+      gameState.mode === 'pass_and_play' &&
+      gameState.status === 'playing' &&
+      gameState.passCurtainOpen,
+  );
+
   const visibleRackTiles = useMemo(() => {
     if (!activePlayer || activePlayer.isAi) {
-      // During AI's turn in vs_ai mode, keep showing human player's (players[0]) rack
-      const humanRack = gameState?.players[0]?.rack ?? [];
-      return humanRack;
+      return gameState?.players[0]?.rack ?? [];
     }
-    const available = activePlayer.rack.filter((t) => !usedDraftIds.has(t.id));
-    if (rackOrderIds.length === 0) return available;
-    const rank = new Map(rackOrderIds.map((id, i) => [id, i]));
-    return [...available].sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999));
-  }, [activePlayer, gameState, usedDraftIds, rackOrderIds]);
+    return activePlayer.rack.filter((t) => !usedDraftIds.has(t.id));
+  }, [activePlayer, gameState, usedDraftIds]);
 
   const aiThinking = Boolean(
     dict && gameState && gameState.status === 'playing' && activePlayer?.isAi,
@@ -229,7 +258,7 @@ export function App() {
       !aiThinking,
   );
 
-  // Live pre-submit evaluation (User requirement #2: check validity & score BEFORE pressing Oyna)
+  // Live pre-submit evaluation (before pressing Oyna)
   const preview = useMemo(() => {
     if (!dict || !gameState) {
       return {
@@ -251,23 +280,21 @@ export function App() {
     return previewDraftMove(gameState, drafts, dict);
   }, [dict, gameState, drafts]);
 
-  // Persist game state & record stats upon completion
   const commitNextState = useCallback(
     (nextState: GameState, playBingoCheck?: number) => {
       setGameState(nextState);
       setDrafts([]);
       setSelectedRackTileId(null);
-      setRackOrderIds(nextState.players[nextState.currentPlayerIndex].rack.map((t) => t.id));
       saveActiveGame(nextState);
 
-      if (
-        dict &&
-        nextState.moveHistory.length > 0
-      ) {
+      if (dict && nextState.moveHistory.length > 0) {
         const lastEntry = nextState.moveHistory[nextState.moveHistory.length - 1];
         if (lastEntry.type === 'play' && lastEntry.words && lastEntry.words.length > 0) {
           const exp = dict.explainWord(lastEntry.words[0].word);
-          if (exp) setInspectedWord(exp);
+          if (exp) {
+            setInspectedWord(exp);
+            setInspectedCellOptions([]);
+          }
         }
       }
 
@@ -276,14 +303,8 @@ export function App() {
       }
 
       if (
-        nextState.mode === 'pass_and_play' &&
-        nextState.status === 'playing'
-      ) {
-        setPassCurtainOpen(true);
-      }
-
-      if (
         nextState.status === 'finished' &&
+        nextState.mode === 'vs_ai' &&
         recordedEndgameRef.current !== nextState.gameId
       ) {
         recordedEndgameRef.current = nextState.gameId;
@@ -349,7 +370,6 @@ export function App() {
     };
   }, [dict, gameState, commitNextState]);
 
-  // Helper to advance cursor to next empty square along cursor direction
   const advanceCursorFrom = useCallback(
     (
       row: number,
@@ -375,12 +395,18 @@ export function App() {
   );
 
   const placeTileAt = useCallback(
-    (tile: RackTile, row: number, col: number, advance: boolean, explicitLetter?: AzLetter) => {
+    (
+      tile: RackTile,
+      row: number,
+      col: number,
+      advanceDirection: 'H' | 'V' | null,
+      explicitLetter?: AzLetter,
+    ) => {
       if (!gameState || gameState.board[row][col] !== null) return;
       if (drafts.some((d) => d.row === row && d.col === col)) return;
 
       if (tile.isBlank && !explicitLetter) {
-        setPendingBlank({ tile, row, col, advanceCursor: advance });
+        setPendingBlank({ tile, row, col, advanceDirection });
         return;
       }
 
@@ -396,11 +422,11 @@ export function App() {
       setSelectedRackTileId(null);
       soundFX.playTilePlace();
 
-      if (advance && cursor) {
-        advanceCursorFrom(row, col, cursor.direction, nextDrafts);
+      if (advanceDirection !== null) {
+        advanceCursorFrom(row, col, advanceDirection, nextDrafts);
       }
     },
-    [gameState, drafts, cursor, advanceCursorFrom],
+    [gameState, drafts, advanceCursorFrom],
   );
 
   const handleCellClick = useCallback(
@@ -411,14 +437,11 @@ export function App() {
         const tile = activePlayer.rack.find((t) => t.id === selectedRackTileId);
         if (tile && !usedDraftIds.has(tile.id)) {
           const dir = cursor?.direction ?? 'H';
-          placeTileAt(tile, row, col, false);
-          // Set cursor right after placed cell for smooth sequential tapping
-          setCursor({ row, col, direction: dir });
+          placeTileAt(tile, row, col, dir);
           return;
         }
       }
 
-      // Toggle or move directional cursor
       soundFX.playTileTap();
       setCursor((prev) => {
         if (prev && prev.row === row && prev.col === col) {
@@ -435,14 +458,13 @@ export function App() {
       if (!canHumanInteract || !gameState) return;
       soundFX.playTileTap();
 
-      // If user already placed a cursor on an empty square and no rack tile is selected, place directly at cursor!
       if (
         cursor &&
         selectedRackTileId === null &&
         gameState.board[cursor.row][cursor.col] === null &&
         !drafts.some((d) => d.row === cursor.row && d.col === cursor.col)
       ) {
-        placeTileAt(tile, cursor.row, cursor.col, true);
+        placeTileAt(tile, cursor.row, cursor.col, cursor.direction);
         return;
       }
 
@@ -451,14 +473,11 @@ export function App() {
     [canHumanInteract, gameState, cursor, selectedRackTileId, drafts, placeTileAt],
   );
 
-  const handleRecallDraftAt = useCallback(
-    (row: number, col: number) => {
-      soundFX.playTileTap();
-      setDrafts((prev) => prev.filter((d) => !(d.row === row && d.col === col)));
-      setCursor((prev) => ({ row, col, direction: prev?.direction ?? 'H' }));
-    },
-    [],
-  );
+  const handleRecallDraftAt = useCallback((row: number, col: number) => {
+    soundFX.playTileTap();
+    setDrafts((prev) => prev.filter((d) => !(d.row === row && d.col === col)));
+    setCursor((prev) => ({ row, col, direction: prev?.direction ?? 'H' }));
+  }, []);
 
   const handleRecallAllDrafts = useCallback(() => {
     if (drafts.length === 0) return;
@@ -471,18 +490,22 @@ export function App() {
   }, [drafts.length, gameState]);
 
   const handleShuffleRack = useCallback(() => {
-    if (!activePlayer) return;
+    if (!gameState || !activePlayer) return;
+    const targetIdx: 0 | 1 = activePlayer.isAi ? 0 : gameState.currentPlayerIndex;
     soundFX.playTileTap();
-    const ids = visibleRackTiles.map((t) => t.id);
+    const visibleIds = visibleRackTiles.map((t) => t.id);
     const rng = createRng(Date.now());
-    for (let i = ids.length - 1; i > 0; i--) {
+    for (let i = visibleIds.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
-      const tmp = ids[i];
-      ids[i] = ids[j];
-      ids[j] = tmp;
+      const tmp = visibleIds[i];
+      visibleIds[i] = visibleIds[j];
+      visibleIds[j] = tmp;
     }
-    setRackOrderIds(ids);
-  }, [activePlayer, visibleRackTiles]);
+    const draftedIds = drafts.map((d) => d.tile.id);
+    const reordered = reorderPlayerRack(gameState, targetIdx, [...visibleIds, ...draftedIds]);
+    setGameState(reordered);
+    saveActiveGame(reordered);
+  }, [gameState, activePlayer, visibleRackTiles, drafts]);
 
   const handlePlaySubmit = useCallback(() => {
     if (!dict || !gameState || !canHumanInteract) return;
@@ -525,6 +548,15 @@ export function App() {
     }
   }, [dict, gameState, canHumanInteract, commitNextState]);
 
+  const handleOpenExchangeModal = useCallback(() => {
+    if (!canHumanInteract) return;
+    if (drafts.length > 0) {
+      setDrafts([]);
+    }
+    setSelectedRackTileId(null);
+    setShowExchangeModal(true);
+  }, [canHumanInteract, drafts.length]);
+
   const handleConfirmExchange = useCallback(
     (tileIds: string[]) => {
       if (!dict || !gameState || !canHumanInteract) return;
@@ -541,9 +573,9 @@ export function App() {
     [dict, gameState, canHumanInteract, commitNextState, showToast],
   );
 
+  // Opening Hints keeps current board drafts intact unless user clicks "Taxtaya düz" (BUG-07)
   const handleOpenHints = useCallback(() => {
     if (!dict || !gameState || !canHumanInteract) return;
-    setDrafts([]);
     setShowHintsModal(true);
     setHintsLoading(true);
 
@@ -591,49 +623,89 @@ export function App() {
         }
       }
       setDrafts(nextDrafts);
+      setSelectedRackTileId(null);
       setShowHintsModal(false);
       soundFX.playTilePlace();
     },
     [activePlayer],
   );
 
+  // Extract both Horizontal and Vertical words at (row, col) and cycle on repeat click (BUG-12)
   const handleInspectCommittedCell = useCallback(
     (row: number, col: number) => {
       if (!dict || !gameState) return;
       const b = gameState.board;
       if (!b[row][col]) return;
 
-      // Extract horizontal word if >= 2, else vertical word
+      const options: InspectedCellOption[] = [];
+
       let c0 = col;
       while (c0 > 0 && b[row][c0 - 1] !== null) c0--;
       let c1 = col;
       while (c1 + 1 < BOARD_SIZE && b[row][c1 + 1] !== null) c1++;
-
-      let wordStr = '';
       if (c1 - c0 + 1 >= 2) {
-        for (let c = c0; c <= c1; c++) wordStr += b[row][c]!.letter;
-      } else {
-        let r0 = row;
-        while (r0 > 0 && b[r0 - 1][col] !== null) r0--;
-        let r1 = row;
-        while (r1 + 1 < BOARD_SIZE && b[r1 + 1][col] !== null) r1++;
-        if (r1 - r0 + 1 >= 2) {
-          for (let r = r0; r <= r1; r++) wordStr += b[r][col]!.letter;
+        let hStr = '';
+        for (let c = c0; c <= c1; c++) hStr += b[row][c]!.letter;
+        const hExp = dict.explainWord(hStr);
+        if (hExp) options.push({ axis: 'H', explanation: hExp });
+      }
+
+      let r0 = row;
+      while (r0 > 0 && b[r0 - 1][col] !== null) r0--;
+      let r1 = row;
+      while (r1 + 1 < BOARD_SIZE && b[r1 + 1][col] !== null) r1++;
+      if (r1 - r0 + 1 >= 2) {
+        let vStr = '';
+        for (let r = r0; r <= r1; r++) vStr += b[r][col]!.letter;
+        const vExp = dict.explainWord(vStr);
+        if (vExp && (!options[0] || options[0].explanation.surfaceUpper !== vExp.surfaceUpper)) {
+          options.push({ axis: 'V', explanation: vExp });
         }
       }
 
-      if (wordStr) {
-        const exp = dict.explainWord(wordStr);
-        if (exp) {
-          soundFX.playTileTap();
-          setInspectedWord(exp);
-        }
+      if (options.length === 0) return;
+
+      const prev = lastInspectedCellRef.current;
+      let pickIdx = 0;
+      if (prev && prev.row === row && prev.col === col && options.length > 1) {
+        pickIdx = (prev.index + 1) % options.length;
       }
+      lastInspectedCellRef.current = { row, col, index: pickIdx };
+
+      soundFX.playTileTap();
+      setInspectedWord(options[pickIdx].explanation);
+      setInspectedCellOptions(options.length > 1 ? options : []);
     },
     [dict, gameState],
   );
 
-  // Desktop physical keyboard support (type Azerbaijani letters directly onto cursor!)
+  const handleToggleZoom = useCallback(() => {
+    setZoomed((prev) => {
+      const next = !prev;
+      if (next) {
+        window.requestAnimationFrame(() => {
+          const vp = document.getElementById('scrabble-board-viewport');
+          const focusRow = cursor?.row ?? CENTER_COORD;
+          const focusCol = cursor?.col ?? CENTER_COORD;
+          const targetCell = document.getElementById(`cell-${focusRow}-${focusCol}`);
+          if (vp && targetCell) {
+            const left =
+              targetCell.offsetLeft - vp.clientWidth / 2 + targetCell.clientWidth / 2;
+            const top =
+              targetCell.offsetTop - vp.clientHeight / 2 + targetCell.clientHeight / 2;
+            vp.scrollTo({ left: Math.max(0, left), top: Math.max(0, top) });
+          }
+        });
+      }
+      return next;
+    });
+  }, [cursor]);
+
+  const showEndgameModal = Boolean(
+    gameState && gameState.status === 'finished' && !gameState.endgameDismissed,
+  );
+
+  // Desktop physical keyboard support (BUG-03 fixed: Enter always prevented when drafts > 0)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!canHumanInteract || !activePlayer || !gameState) return;
@@ -644,11 +716,18 @@ export function App() {
         showBagModal ||
         showRulesModal ||
         showStatsModal ||
-        showHintsModal
+        showHintsModal ||
+        showEndgameModal
       ) {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
 
       if (e.key === 'Escape') {
         handleRecallAllDrafts();
@@ -670,7 +749,7 @@ export function App() {
         return;
       }
 
-      if (e.key === 'Enter' && drafts.length > 0 && preview.status === 'valid') {
+      if (e.key === 'Enter' && drafts.length > 0) {
         e.preventDefault();
         handlePlaySubmit();
         return;
@@ -690,13 +769,19 @@ export function App() {
         const exactTile = available.find((t) => !t.isBlank && t.letter === up);
         if (exactTile) {
           e.preventDefault();
-          placeTileAt(exactTile, cursor.row, cursor.col, true);
+          if (document.activeElement instanceof HTMLButtonElement) {
+            document.activeElement.blur();
+          }
+          placeTileAt(exactTile, cursor.row, cursor.col, cursor.direction);
           return;
         }
         const blankTile = available.find((t) => t.isBlank);
         if (blankTile) {
           e.preventDefault();
-          placeTileAt(blankTile, cursor.row, cursor.col, true, up);
+          if (document.activeElement instanceof HTMLButtonElement) {
+            document.activeElement.blur();
+          }
+          placeTileAt(blankTile, cursor.row, cursor.col, cursor.direction, up);
         }
       }
     };
@@ -714,8 +799,8 @@ export function App() {
     showRulesModal,
     showStatsModal,
     showHintsModal,
+    showEndgameModal,
     drafts,
-    preview.status,
     cursor,
     usedDraftIds,
     placeTileAt,
@@ -724,7 +809,12 @@ export function App() {
   ]);
 
   const handleStartNewGame = useCallback(
-    (opts: { mode: GameMode; aiDifficulty: AiDifficulty }) => {
+    (opts: {
+      mode: GameMode;
+      aiDifficulty: AiDifficulty;
+      playerName?: string;
+      secondPlayerName?: string;
+    }) => {
       const nextPrefs: UserPreferences = {
         ...prefs,
         defaultDifficulty: opts.aiDifficulty,
@@ -735,12 +825,13 @@ export function App() {
       const fresh = createInitialGame({
         mode: opts.mode,
         aiDifficulty: opts.aiDifficulty,
+        playerName: opts.playerName,
+        secondPlayerName: opts.secondPlayerName,
       });
       recordedEndgameRef.current = null;
-      setDismissedEndgameId(null);
       setShowNewGameModal(false);
-      setPassCurtainOpen(false);
       setInspectedWord(null);
+      setInspectedCellOptions([]);
       setDrafts([]);
       setSelectedRackTileId(null);
       setCursor({ row: CENTER_COORD, col: CENTER_COORD, direction: 'H' });
@@ -750,6 +841,21 @@ export function App() {
     },
     [prefs],
   );
+
+  const handleRevealPassCurtain = useCallback(() => {
+    if (!gameState) return;
+    const updated: GameState = { ...gameState, passCurtainOpen: false };
+    setGameState(updated);
+    saveActiveGame(updated);
+    soundFX.playTileTap();
+  }, [gameState]);
+
+  const handleDismissEndgameModal = useCallback(() => {
+    if (!gameState) return;
+    const updated: GameState = { ...gameState, endgameDismissed: true };
+    setGameState(updated);
+    saveActiveGame(updated);
+  }, [gameState]);
 
   const toggleSound = () => {
     const nextEnabled = !prefs.soundEnabled;
@@ -802,9 +908,11 @@ export function App() {
   let bannerClass = 'live-preview-banner live-preview-banner--idle';
   let bannerText = aiThinking
     ? `${p1.name} düşünür...`
-    : isBoardEmpty(gameState.board) && drafts.length === 0
-      ? 'İlk sözü mərkəzi ★ (H8) xanasından keçirərək düzün'
-      : 'Rəfdən hərf seçib taxtaya toxunun (və ya klaviatura ilə yazın)';
+    : passCurtainOpen
+      ? `Növbə: ${activePlayer?.name} — davam etmək üçün rəfi açın`
+      : isBoardEmpty(gameState.board) && drafts.length === 0
+        ? 'İlk sözü mərkəzi ★ (H8) xanasından keçirərək düzün'
+        : 'Rəfdən hərf seçib taxtaya toxunun (və ya klaviatura ilə yazın)';
 
   if (drafts.length > 0) {
     if (preview.status === 'valid') {
@@ -821,9 +929,6 @@ export function App() {
     bannerClass = 'live-preview-banner live-preview-banner--warn';
     bannerText = toastMsg;
   }
-
-  const showEndgameModal =
-    gameState.status === 'finished' && dismissedEndgameId !== gameState.gameId;
 
   return (
     <div className="app-shell">
@@ -845,8 +950,9 @@ export function App() {
           <button
             id="zoom-board-btn"
             className="icon-btn"
-            onClick={() => setZoomed((z) => !z)}
+            onClick={handleToggleZoom}
             title={zoomed ? 'Kiçilt' : 'Taxtanı böyüt'}
+            aria-pressed={zoomed}
           >
             {zoomed ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
             <span className="btn-text-desktop">{zoomed ? 'Kiçilt' : 'Böyüt'}</span>
@@ -877,6 +983,7 @@ export function App() {
             className="icon-btn"
             onClick={toggleSound}
             title={prefs.soundEnabled ? 'Səsi bağla' : 'Səsi aç'}
+            aria-label={prefs.soundEnabled ? 'Səsi bağla' : 'Səsi aç'}
           >
             {prefs.soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
@@ -892,9 +999,54 @@ export function App() {
         </nav>
       </header>
 
-      {/* Main Workspace */}
+      {/* Main Workspace (Grid Areas place Scoreboard above Board on <=1024px and in right sidebar on Desktop) */}
       <main className="game-workspace">
-        {/* Left Column: Board + Player Tray */}
+        {/* Scoreboard */}
+        <section className="scoreboard" aria-label="Xal cədvəli">
+          <div
+            className={`score-card ${gameState.currentPlayerIndex === 0 && gameState.status === 'playing' ? 'score-card--active' : ''}`}
+          >
+            <div className="score-card__header">
+              <span className="score-card__name">{p0.name}</span>
+              {gameState.currentPlayerIndex === 0 && gameState.status === 'playing' && (
+                <span className="turn-badge">
+                  {gameState.mode === 'vs_ai' ? 'Sizin növbə' : 'Növbə'}
+                </span>
+              )}
+            </div>
+            <div id="player-0-score" className="score-card__points">
+              {p0.score}
+            </div>
+          </div>
+
+          <button
+            id="open-bag-btn"
+            className="bag-pill"
+            onClick={() => setShowBagModal(true)}
+            title="Torbada qalan hərflərə bax"
+          >
+            <span className="bag-pill__count">{gameState.bag.length}</span>
+            <span className="bag-pill__label">Torba</span>
+          </button>
+
+          <div
+            className={`score-card ${gameState.currentPlayerIndex === 1 && gameState.status === 'playing' ? 'score-card--active' : ''}`}
+          >
+            <div className="score-card__header">
+              <span className="score-card__name">{p1.name}</span>
+              {gameState.currentPlayerIndex === 1 && gameState.status === 'playing' && (
+                <span className={`turn-badge ${aiThinking ? 'turn-badge--thinking' : ''}`}>
+                  {aiThinking ? 'Düşünür...' : 'Növbə'}
+                </span>
+              )}
+            </div>
+            <div id="player-1-score" className="score-card__points">
+              {p1.score}
+            </div>
+          </div>
+        </section>
+
+        {/* Board + Player Tray */}
         <section className="board-column" aria-label="Oyun taxtası və hərf rəfi">
           <BoardGrid
             board={gameState.board}
@@ -909,7 +1061,7 @@ export function App() {
             onDropRackTileOnCell={(tileId, r, c) => {
               if (!activePlayer) return;
               const tile = activePlayer.rack.find((t) => t.id === tileId);
-              if (tile) placeTileAt(tile, r, c, false);
+              if (tile) placeTileAt(tile, r, c, null);
             }}
             onMoveDraftToCell={(fr, fc, tr, tc) => {
               const existingDraft = drafts.find((d) => d.row === fr && d.col === fc);
@@ -932,18 +1084,18 @@ export function App() {
               )}
             </div>
 
-            {passCurtainOpen && gameState.mode === 'pass_and_play' ? (
+            {passCurtainOpen ? (
               <div className="rack-stand">
                 <button
                   id="reveal-rack-btn"
                   className="btn-play"
-                  onClick={() => setPassCurtainOpen(false)}
+                  onClick={handleRevealPassCurtain}
                 >
                   Növbə: {activePlayer?.name} — Rəfi Göstər
                 </button>
               </div>
             ) : (
-              <div className="rack-stand" role="region" aria-label="Sizin hərf daşlarınız">
+              <div className="rack-stand" role="region" aria-label="Hərf daşları rəfi">
                 {visibleRackTiles.map((tile) => {
                   const isSelected = selectedRackTileId === tile.id;
                   return (
@@ -980,6 +1132,7 @@ export function App() {
             <div className="action-bar">
               {drafts.length > 0 ? (
                 <button
+                  key="recall"
                   id="recall-tiles-btn"
                   className="btn-secondary"
                   onClick={handleRecallAllDrafts}
@@ -991,6 +1144,7 @@ export function App() {
                 </button>
               ) : (
                 <button
+                  key="shuffle"
                   id="shuffle-rack-btn"
                   className="btn-secondary"
                   onClick={handleShuffleRack}
@@ -1016,7 +1170,7 @@ export function App() {
               <button
                 id="exchange-btn"
                 className="btn-secondary"
-                onClick={() => setShowExchangeModal(true)}
+                onClick={handleOpenExchangeModal}
                 disabled={!canHumanInteract || gameState.bag.length < RACK_SIZE}
                 title={
                   gameState.bag.length < RACK_SIZE
@@ -1053,52 +1207,8 @@ export function App() {
           </div>
         </section>
 
-        {/* Right Column: Scoreboard, Word Inspector, Move History */}
-        <aside className="side-column">
-          {/* Scoreboard */}
-          <div className="scoreboard">
-            <div
-              className={`score-card ${gameState.currentPlayerIndex === 0 && gameState.status === 'playing' ? 'score-card--active' : ''}`}
-            >
-              <div className="score-card__header">
-                <span className="score-card__name">{p0.name}</span>
-                {gameState.currentPlayerIndex === 0 && gameState.status === 'playing' && (
-                  <span className="turn-badge">Sizin növbə</span>
-                )}
-              </div>
-              <div id="player-0-score" className="score-card__points">
-                {p0.score}
-              </div>
-            </div>
-
-            <button
-              id="open-bag-btn"
-              className="bag-pill"
-              onClick={() => setShowBagModal(true)}
-              title="Torbada qalan hərflərə bax"
-            >
-              <span className="bag-pill__count">{gameState.bag.length}</span>
-              <span className="bag-pill__label">Torba</span>
-            </button>
-
-            <div
-              className={`score-card ${gameState.currentPlayerIndex === 1 && gameState.status === 'playing' ? 'score-card--active' : ''}`}
-            >
-              <div className="score-card__header">
-                <span className="score-card__name">{p1.name}</span>
-                {gameState.currentPlayerIndex === 1 && gameState.status === 'playing' && (
-                  <span className={`turn-badge ${aiThinking ? 'turn-badge--thinking' : ''}`}>
-                    {aiThinking ? 'Düşünür...' : 'Növbə'}
-                  </span>
-                )}
-              </div>
-              <div id="player-1-score" className="score-card__points">
-                {p1.score}
-              </div>
-            </div>
-          </div>
-
-          {/* Word Root & Meaning Inspector + Move History */}
+        {/* Word Root & Meaning Inspector + Move History */}
+        <aside className="history-panel">
           <div className="panel-card">
             <h2 className="panel-title">
               <span>
@@ -1115,6 +1225,24 @@ export function App() {
 
             {inspectedWord ? (
               <div className="inspector-box">
+                {inspectedCellOptions.length > 1 && (
+                  <div className="inspector-cross-row">
+                    {inspectedCellOptions.map((opt) => {
+                      const active =
+                        opt.explanation.surfaceUpper === inspectedWord.surfaceUpper;
+                      return (
+                        <button
+                          key={`${opt.axis}-${opt.explanation.surfaceUpper}`}
+                          className={`inspector-cross-pill ${active ? 'inspector-cross-pill--active' : ''}`}
+                          onClick={() => setInspectedWord(opt.explanation)}
+                        >
+                          {opt.axis === 'H' ? 'Üfüqi →' : 'Şaquli ↓'}:{' '}
+                          {opt.explanation.surfaceUpper}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="inspector-surface">
                   {inspectedWord.surfaceUpper}
                   <span className="inspector-pos">{inspectedWord.posAz}</span>
@@ -1125,8 +1253,12 @@ export function App() {
                 </div>
               </div>
             ) : (
-              <div className="inspector-box" style={{ color: 'var(--walnut-600)', fontSize: '0.79rem' }}>
-                Oynanılmış istənilən sözün kökünü və mənasını görmək üçün tarixçədə və ya taxtada üzərinə toxunun.
+              <div
+                className="inspector-box"
+                style={{ color: 'var(--walnut-600)', fontSize: '0.79rem' }}
+              >
+                Oynanılmış istənilən sözün kökünü və izahını görmək üçün tarixçədə və ya taxtada
+                üzərinə toxunun.
               </div>
             )}
 
@@ -1149,7 +1281,10 @@ export function App() {
                             className="history-word-btn"
                             onClick={() => {
                               const exp = dict.explainWord(w.word);
-                              if (exp) setInspectedWord(exp);
+                              if (exp) {
+                                setInspectedWord(exp);
+                                setInspectedCellOptions([]);
+                              }
                             }}
                           >
                             {w.word}
@@ -1181,7 +1316,13 @@ export function App() {
           onSelect={(letter) => {
             const target = pendingBlank;
             setPendingBlank(null);
-            placeTileAt(target.tile, target.row, target.col, target.advanceCursor, letter);
+            placeTileAt(
+              target.tile,
+              target.row,
+              target.col,
+              target.advanceDirection,
+              letter,
+            );
           }}
           onCancel={() => setPendingBlank(null)}
         />
@@ -1232,7 +1373,7 @@ export function App() {
         <EndgameModal
           state={gameState}
           onNewGame={() => setShowNewGameModal(true)}
-          onClose={() => setDismissedEndgameId(gameState.gameId)}
+          onClose={handleDismissEndgameModal}
         />
       )}
     </div>

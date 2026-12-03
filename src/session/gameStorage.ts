@@ -86,7 +86,9 @@ export async function loadPlayerStats(): Promise<PlayerStats> {
 
 export async function recordCompletedGame(state: GameState): Promise<PlayerStats> {
   const stats = await loadPlayerStats();
-  if (state.status !== 'finished' || !state.endgame) return stats;
+  if (state.status !== 'finished' || !state.endgame || state.mode !== 'vs_ai') {
+    return stats;
+  }
 
   const human = state.players[0];
   const opponent = state.players[1];

@@ -77,6 +77,8 @@ export interface GameState {
   endgame?: EndgameSummary;
   rngSeed: number;
   lastMoveCoords: { row: number; col: number }[];
+  passCurtainOpen?: boolean;
+  endgameDismissed?: boolean;
 }
 
 export interface CreateGameOptions {
@@ -147,6 +149,27 @@ function drawFromBag(bag: RackTile[], count: number): { drawn: RackTile[]; nextB
   };
 }
 
+export function reorderPlayerRack(
+  state: GameState,
+  playerIndex: 0 | 1,
+  orderedIds: readonly string[],
+): GameState {
+  const player = state.players[playerIndex];
+  const rank = new Map(orderedIds.map((id, i) => [id, i]));
+  const sortedRack = [...player.rack].sort(
+    (a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999),
+  );
+  const nextPlayers: [PlayerState, PlayerState] = [
+    { ...state.players[0] },
+    { ...state.players[1] },
+  ];
+  nextPlayers[playerIndex] = { ...player, rack: sortedRack };
+  return {
+    ...state,
+    players: nextPlayers,
+  };
+}
+
 export function createInitialGame(options: CreateGameOptions = {}): GameState {
   const seed = options.seed ?? Date.now();
   const mode = options.mode ?? 'vs_ai';
@@ -159,10 +182,11 @@ export function createInitialGame(options: CreateGameOptions = {}): GameState {
   // Decide starting player deterministically from seed
   const rng = createRng(seed ^ 0x9e3779b9);
   const starter: 0 | 1 = mode === 'vs_ai' ? 0 : rng() < 0.5 ? 0 : 1;
+  const defaultP0Name = mode === 'vs_ai' ? 'Siz' : 'Oyunçu 1';
 
   const p0: PlayerState = {
     id: 'p1',
-    name: options.playerName?.trim() || 'Siz',
+    name: options.playerName?.trim() || defaultP0Name,
     isAi: false,
     rack: p0Draw.drawn,
     score: 0,
@@ -199,6 +223,8 @@ export function createInitialGame(options: CreateGameOptions = {}): GameState {
     status: 'playing',
     rngSeed: (seed + 104729) >>> 0,
     lastMoveCoords: [],
+    passCurtainOpen: mode === 'pass_and_play',
+    endgameDismissed: false,
   };
 }
 
@@ -425,6 +451,7 @@ export function applyAction(
           status: 'finished',
           endgame: summary,
           lastMoveCoords: [],
+          passCurtainOpen: false,
         },
       };
     }
@@ -438,6 +465,7 @@ export function applyAction(
         consecutiveScorelessTurns: nextScoreless,
         moveHistory: [...state.moveHistory, entry],
         lastMoveCoords: [],
+        passCurtainOpen: state.mode === 'pass_and_play',
       },
     };
   }
@@ -513,6 +541,7 @@ export function applyAction(
           endgame: settled.summary,
           rngSeed: (state.rngSeed + 31337) >>> 0,
           lastMoveCoords: [],
+          passCurtainOpen: false,
         },
       };
     }
@@ -529,6 +558,7 @@ export function applyAction(
         moveHistory: [...state.moveHistory, entry],
         rngSeed: (state.rngSeed + 31337) >>> 0,
         lastMoveCoords: [],
+        passCurtainOpen: state.mode === 'pass_and_play',
       },
     };
   }
@@ -629,6 +659,7 @@ export function applyAction(
         status: 'finished',
         endgame: settled.summary,
         lastMoveCoords: placedCoords,
+        passCurtainOpen: false,
       },
     };
   }
@@ -645,6 +676,7 @@ export function applyAction(
       consecutiveScorelessTurns: 0,
       moveHistory: [...state.moveHistory, entry],
       lastMoveCoords: placedCoords,
+      passCurtainOpen: state.mode === 'pass_and_play',
     },
   };
 }
